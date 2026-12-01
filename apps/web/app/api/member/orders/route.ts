@@ -7,6 +7,7 @@ import { buildPriceMapByProduct, syncSpecFromOrders } from '@/lib/specs/sync'
 import { toPackQty } from '@/lib/products/pack-size'
 import { normalizeUnit } from '@/lib/units'
 import { refreshDispatchJobItems } from '@/lib/dispatch/current-items'
+import { captureDispatchOverrides, restoreDispatchOverrides, type CapturedOverride } from '@/lib/dispatch/preserve-overrides'
 import { archiveOrderItems } from '@/lib/orders/archive-items'
 import { isStaleOrderSubmit } from '@/lib/orders/stale-submit'
 
@@ -282,6 +283,14 @@ export async function POST(req: NextRequest) {
     const { data: existingItems } = await adminDb
       .from('order_items').select('id').eq('order_id', orderId)
     const existingItemIds = (existingItems ?? []).map((i: { id: string }) => i.id)
+    // 아래에서 dispatch_job_items 를 지우면 «공급처별 발주 내역» 에서 손으로 고친 문자 수량(0 포함)이
+    // 함께 사라진다. 지우기 전에 떠 두고 새 품목에 다시 입힌다 (lib/dispatch/preserve-overrides.ts).
+    let dispatchOverrides: CapturedOverride[] = []
+    try {
+      dispatchOverrides = await captureDispatchOverrides(adminDb, existingItemIds)
+    } catch (e) {
+      console.error('[member orders] 문자 수량 수정값 보관 실패', orderId, e)
+    }
     if (existingItemIds.length > 0) {
       await adminDb.from('dispatch_job_items').delete().in('order_item_id', existingItemIds)
       await adminDb.from('daily_spec_lines').update({ order_item_id: null }).in('order_item_id', existingItemIds)
@@ -323,6 +332,15 @@ export async function POST(req: NextRequest) {
         await refreshDispatchJobItems(adminDb, businessDate)
       } catch (e) {
         console.error('[orders] 공급처별 발주 내역 갱신 실패', businessDate, e)
+      }
+    }
+
+    // 손으로 고친 문자 수량을 새 품목 줄에 되살린다. 제출이 아닌 저장이어도 예전 줄은 지워졌으므로 항상 한다.
+    if (dispatchOverrides.length && orderId) {
+      try {
+        await restoreDispatchOverrides(adminDb, dispatchOverrides, orderId)
+      } catch (e) {
+        console.error('[member orders] 문자 수량 수정값 복원 실패', orderId, e)
       }
     }
 
