@@ -16,6 +16,7 @@ import { sendKakaoAlimtalk } from '@/lib/messaging/kakao'
 import { getKstToday } from '@/lib/date-kst'
 import { getAdminSession } from '@/lib/admin-member-user'
 import { isDispatchBlockedDate, DISPATCH_BLOCKED_MESSAGE } from '@/lib/dispatch/no-send-days'
+import { isAutoDispatchWindow, AUTO_DISPATCH_WINDOW_MESSAGE } from '@/lib/dispatch/auto-dispatch-window'
 import { pickMessageSource } from '@/lib/dispatch/message-source'
 import { isGarakDispatchGroup } from '@/lib/dispatch/garak-suppliers'
 
@@ -42,6 +43,9 @@ export async function POST(req: NextRequest) {
     const businessDate: string = body.businessDate ?? getKstToday()
     if (isDispatchBlockedDate(businessDate)) {
       return NextResponse.json({ success: true, businessDate, dispatched: 0, message: DISPATCH_BLOCKED_MESSAGE })
+    }
+    if (isCron && !isAutoDispatchWindow(businessDate)) {
+      return NextResponse.json({ success: true, businessDate, dispatched: 0, message: AUTO_DISPATCH_WINDOW_MESSAGE })
     }
 
     const adminDb = createAdminClient()
