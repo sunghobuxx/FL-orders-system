@@ -5,6 +5,7 @@ import { fetchAll } from '@/lib/supabase/fetch-all'
 import { getCarryover } from '@/lib/settlement/carryover'
 import StatementSheet, { type StatementSheetRow } from '@/components/StatementSheet'
 import PrintButton from './PrintButton'
+import { statementIssuedOn, statementTitle } from '@/lib/settlement/statement-title'
 
 /**
  * 로그인 없이 보는 정산서.
@@ -139,20 +140,9 @@ export default async function SharedStatementPage({ params }: Props) {
   const current = Number(stmt.total_amount ?? 0)
   const paidAmount = Math.max(0, current - currentOutstanding)
 
-  // 이 정산서에 들어온 입금을 날짜별로 보여준다.
-  //
-  // 합계만 있으면 거래처가 "언제 얼마 넣었더라" 를 확인할 수 없다.
-  // 미수금이 남았을 때 특히 그렇다 — 덜 낸 건지, 안 낸 건지 구분이 안 된다.
-  const pStart = period?.start_date ?? ''
-  const pEnd = period?.end_date ?? ''
-  const pYear = Number(pStart.split('-')[0] ?? 0)
-  const pMon = Number(pStart.split('-')[1] ?? 0)
-  const pDay = Number(pStart.split('-')[2] ?? 0)
-  const endDay = Number(pEnd.split('-')[2] ?? 0)
-  const title = period?.period_type === 'monthly'
-    ? `${pMon}월 발주 정산서`
-    : `${pMon}월 ${Math.ceil(pDay / 7)}주 발주 정산서`
-  const issuedOn = pStart ? `${pYear}.${pMon}.${endDay}` : ''
+  // 제목·발행일은 어드민 프린트와 같은 함수를 쓴다. 예전엔 반월정산이 여기서 「N주」로 나갔다.
+  const title = statementTitle(period)
+  const issuedOn = statementIssuedOn(period)
 
   return (
     <main className="min-h-screen bg-gray-100 py-4 px-2 sm:py-6 sm:px-3 print:bg-white print:p-0">

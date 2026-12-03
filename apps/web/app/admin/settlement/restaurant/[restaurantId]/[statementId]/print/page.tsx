@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getCarryover } from '@/lib/settlement/carryover'
 import AutoPrint from '@/app/member/spec/print/AutoPrint'
 import StatementSheet, { type StatementSheetRow } from '@/components/StatementSheet'
+import { statementIssuedOn, statementTitle } from '@/lib/settlement/statement-title'
 
 interface Props {
   params: Promise<{ restaurantId: string; statementId: string }>
@@ -71,16 +72,9 @@ export default async function AdminStatementPrintPage({ params }: Props) {
   }
 
   const pYear = period ? Number(period.start_date.split('-')[0]) : 0
-  const pMon  = period ? Number(period.start_date.split('-')[1]) : 0
-  const pDay  = period ? Number(period.start_date.split('-')[2]) : 0
-  const weekNum  = Math.ceil(pDay / 7)
-  const endDay   = period ? Number(period.end_date.split('-')[2]) : 0
-  const printTitle = period?.period_type === 'monthly'
-    ? `${pMon}월 발주 정산서`
-    : period?.period_type === 'semimonthly'
-    ? `${pMon}월 ${pDay <= 15 ? '1~15일' : '16일~말일'} 발주 정산서`
-    : `${pMon}월 ${weekNum}주 발주 정산서`
-  const printDate = period ? `${pYear}.${pMon}.${endDay}` : ''
+  // 제목·발행일은 문자로 보내는 정산서 링크(/s/[token])와 같은 함수를 쓴다.
+  const printTitle = statementTitle(period)
+  const printDate = statementIssuedOn(period)
 
   const sheetRows: StatementSheetRow[] = dailySpecs.map(spec => {
     const [, sm, sd] = spec.business_date.split('-')

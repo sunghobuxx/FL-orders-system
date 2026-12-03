@@ -2,6 +2,8 @@ export const runtime = 'edge'
 
 import { createAdminClient } from '@/lib/supabase/admin'
 import PrintButton from '@/app/s/[token]/PrintButton'
+import DailySpecSheet from '@/components/DailySpecSheet'
+import { loadDailySpecSheet } from '@/lib/specs/daily-spec-sheet'
 
 /**
  * 로그인 없이 보는 당일명세서.
@@ -16,8 +18,6 @@ export const metadata = {
 interface Props {
   params: Promise<{ token: string }>
 }
-
-const won = (n: number) => `${Math.round(n).toLocaleString('ko-KR')}원`
 
 export default async function SharedSpecPage({ params }: Props) {
   const { token } = await params
@@ -42,13 +42,11 @@ export default async function SharedSpecPage({ params }: Props) {
     )
   }
 
-  const { data: spec } = await db
-    .from('daily_specs')
-    .select('id, business_date, total_amount, vat_amount, restaurants(organizations(name))')
-    .eq('id', link.daily_spec_id)
-    .maybeSingle()
+  // 양식과 계산(단가·전일미수금·금일미수금·확정 표시)은 어드민 프린트(app/print/spec)와 같은 것을 쓴다.
+  // 예전에는 품목·금액만 있는 간단한 목록이라 거래처가 받는 명세서와 종이 명세표가 달랐다(2026-12-03).
+  const data = await loadDailySpecSheet(db, link.daily_spec_id)
 
-  if (!spec) {
+  if (!data) {
     return (
       <main className="min-h-screen flex items-center justify-center bg-gray-50 px-6">
         <p className="text-sm text-gray-500">명세서를 찾을 수 없습니다.</p>
@@ -56,51 +54,11 @@ export default async function SharedSpecPage({ params }: Props) {
     )
   }
 
-  const rest = Array.isArray(spec.restaurants) ? spec.restaurants[0] : spec.restaurants
-  const org = Array.isArray(rest?.organizations) ? rest.organizations[0] : rest?.organizations
-
-  type SpecLine = { id: string; qty: number; unit: string; unit_price: number; amount: number; products: { standard_name: string } | null }
-  const { data: rawLines } = await db
-    .from('daily_spec_lines')
-    .select('id, qty, unit, unit_price, amount, products(standard_name)')
-    .eq('daily_spec_id', spec.id)
-  const lines = (rawLines ?? []) as unknown as SpecLine[]
-
-  const [y, m, d] = spec.business_date.split('-')
-  const title = `${Number(m)}월 ${Number(d)}일 발주 명세서`
-
   return (
     <main className="min-h-screen bg-gray-100 py-4 px-2 sm:py-6 sm:px-3 print:bg-white print:p-0">
-      <div className="mx-auto max-w-md space-y-3">
-        <div className="rounded-xl border border-gray-200 bg-white p-4 sm:p-5 print:border-0 print:p-0">
-          <h1 className="text-center text-lg font-bold text-gray-900">{title}</h1>
-          <p className="mt-1 text-center text-sm text-gray-500">{org?.name ?? '거래처'}</p>
-
-          <div className="mt-4 divide-y divide-gray-100 border-t border-b border-gray-200">
-            {lines.length === 0 && (
-              <p className="py-6 text-center text-sm text-gray-400">품목이 없습니다</p>
-            )}
-            {lines.map(line => {
-              const p = Array.isArray(line.products) ? line.products[0] : line.products
-              const qtyStr = Number(line.qty) % 1 === 0 ? Number(line.qty) : Number(line.qty).toFixed(1)
-              return (
-                <div key={line.id} className="flex items-center justify-between py-2.5 text-sm">
-                  <div>
-                    <span className="font-medium text-gray-800">{p?.standard_name ?? '품목'}</span>
-                    <span className="ml-2 text-gray-400">{qtyStr}{line.unit}</span>
-                  </div>
-                  <span className="font-semibold text-gray-900">{won(Number(line.amount ?? 0))}</span>
-                </div>
-              )
-            })}
-          </div>
-
-          <div className="mt-3 flex items-center justify-between">
-            <span className="text-sm font-semibold text-gray-600">합계</span>
-            <span className="text-base font-bold text-gray-900">
-              {won(Number(spec.total_amount ?? 0))}
-            </span>
-          </div>
+      <div className="mx-auto max-w-3xl space-y-3">
+        <div className="rounded-xl border border-gray-200 bg-white p-3 sm:p-4 print:border-0 print:p-0">
+          <DailySpecSheet data={data} compact />
         </div>
 
         <PrintButton />
