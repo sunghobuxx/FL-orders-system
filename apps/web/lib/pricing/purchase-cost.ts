@@ -50,7 +50,12 @@ export async function buildPurchaseCostResolver(
     .from('price_snapshots')
     .select('supplier_product_id, purchase_price, effective_from, unit')
     .in('supplier_product_id', spIds)
-    .order('effective_from', { ascending: false }))
+    .order('effective_from', { ascending: false })
+    // 같은 날 두 번 등록된 경우(오등록 → 몇 분 뒤 정정) 나중 값이 맞다.
+    // 이게 없으면 둘 중 아무거나 잡혀 양파 kg 에 1포 매입가 22,000 이 붙는 식으로
+    // 순이익률이 13% → 3% 로 보였다 (2026-12-08). id 는 페이지 나눔 순서 고정용.
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: true }))
 
   // `품목` 과 `품목:단위` 두 벌로 담는다. 단위를 아는 쪽을 먼저 보고,
   // 단위 없이 물으면(옛 호출부) 예전처럼 품목 최신값을 준다.
