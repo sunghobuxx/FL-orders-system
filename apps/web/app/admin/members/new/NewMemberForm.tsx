@@ -30,6 +30,7 @@ export default function NewMemberForm({ orgType, products }: Props) {
       contact_name: fd.get('contact_name'),
       phone: fd.get('phone'),
       biz_no: fd.get('biz_no'),
+      tax_invoice_email: fd.get('tax_invoice_email') || null,
       settlement_cycle: fd.get('settlement_cycle') ?? 'weekly',
       org_type: orgType,
       product_ids: selectedProducts,
@@ -97,6 +98,15 @@ export default function NewMemberForm({ orgType, products }: Props) {
         <input name="biz_no" placeholder="000-00-00000"
           className="flex-1 bg-gray-100 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
       </div>
+
+      {/* 세금계산서를 받을 이메일 — 팝빌 발행 알림이 이 주소로 간다 */}
+      {!isSupplier && (
+        <div className="flex items-center gap-2 px-5 py-4 border-b border-gray-100">
+          <label className="text-sm text-gray-500 shrink-0">계산서 이메일:</label>
+          <input name="tax_invoice_email" type="email" placeholder="세금계산서 받을 이메일"
+            className="flex-1 bg-gray-100 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
+        </div>
+      )}
 
       {/* 로그인 계정 (이메일 + 초기 비밀번호) */}
       <div className="px-5 py-4 border-b border-gray-100 space-y-3">

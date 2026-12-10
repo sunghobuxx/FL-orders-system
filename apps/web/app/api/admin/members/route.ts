@@ -9,15 +9,19 @@ import { validateLoginEmail } from '@/lib/members/login-email'
 export async function POST(req: NextRequest) {
   try {
     const {
-      name, address, contact_name, phone, biz_no, settlement_cycle, org_type, product_ids, email, password,
+      name, address, contact_name, phone, biz_no, tax_invoice_email, settlement_cycle, org_type, product_ids, email, password,
     } = await req.json() as {
-      name: string; address?: string; contact_name?: string; phone?: string; biz_no?: string
+      name: string; address?: string; contact_name?: string; phone?: string; biz_no?: string; tax_invoice_email?: string | null
       settlement_cycle?: string; org_type: string; product_ids?: string[]
       email?: string; password?: string
     }
 
     if (!name || !org_type) {
       return NextResponse.json({ error: '상호명, 업체 유형 필수' }, { status: 400 })
+    }
+    const taxEmail = (tax_invoice_email ?? '').trim()
+    if (taxEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(taxEmail)) {
+      return NextResponse.json({ error: '계산서 이메일 형식이 올바르지 않습니다.' }, { status: 400 })
     }
 
     // 로그인만 보면 회원 계정으로도 통과한다. 관리자 권한까지 확인한다.
@@ -56,6 +60,7 @@ export async function POST(req: NextRequest) {
         .insert({
           organization_id: orgId,
           biz_no: biz_no ?? null,
+          tax_invoice_email: taxEmail || null,
           settlement_cycle: settlement_cycle ?? 'weekly',
           waiting_enabled: false,
         })
