@@ -245,4 +245,59 @@ describe('POST /api/admin/finance/tax-invoices/issue', () => {
     const w = f.writes.find(w => w.table === 'tax_invoices' && w.op === 'upsert')!
     expect(w.payload).toMatchObject({ tax_type: '과세', status: 'unknown' })
   })
+  describe('이전 달 합산 발행(includeMonths) — 2026-12-10 찬란한 아구 강남·공덕', () => {
+    const specs3 = [
+      { id: 's9', business_date: '2026-09-15' },
+      { id: 's10', business_date: '2026-10-15' },
+      { id: 's11', business_date: '2026-11-15' },
+    ]
+    const ex = (spec: string, amount: number) => ({ daily_spec_id: spec, product_id: 'pe', amount, vat_amount: 0 })
+
+    it('★ 9·10·11월을 11월 계산서 한 장에 합산하고, 달별 금액을 품목 줄로 넣는다', async () => {
+      const f = fakeDb({
+        tax_invoices: [], restaurants: [restaurantRow()], contacts: [contactRow],
+        daily_specs: specs3,
+        daily_spec_lines: [ex('s9', 4785000), ex('s10', 4512500), ex('s11', 3000000), ex('s11', 972000)],
+        products: [EXEMPT],
+      })
+      const res = await post(f.db, { restaurantId: 'r1', month: '2026-11', includeMonths: ['2026-10', '2026-09'] })
+      expect(res.status).toBe(200)
+      expect(m.registerAndIssue).toHaveBeenCalledTimes(1)
+      const payload = m.registerAndIssue.mock.calls[0][1]
+      expect(payload).toMatchObject({
+        writeDate: '20261130', taxType: '면세', supplyCostTotal: '13269500', taxTotal: '0', totalAmount: '13269500',
+      })
+      expect(payload.detailList).toEqual([
+        { serialNum: 1, purchaseDT: '20261130', itemName: '2026년 9월분 식자재', supplyCost: '4785000', tax: '0' },
+        { serialNum: 2, purchaseDT: '20261130', itemName: '2026년 10월분 식자재', supplyCost: '4512500', tax: '0' },
+        { serialNum: 3, purchaseDT: '20261130', itemName: '2026년 11월분 식자재', supplyCost: '3972000', tax: '0' },
+      ])
+      const ups = f.writes.filter(w => w.table === 'tax_invoices' && w.op === 'upsert').map(w => w.payload as Record<string, unknown>)
+      expect(ups.map(u => [u.invoice_month, u.status, u.total_amount, u.nts_confirm_num])).toEqual([
+        ['2026-11-01', 'issued', 13269500, 'nts-1'],
+        ['2026-09-01', 'issued', 4785000, 'nts-1'],
+        ['2026-10-01', 'issued', 4512500, 'nts-1'],
+      ])
+      expect(new Set(ups.map(u => u.mgt_key)).size).toBe(3)
+    })
+
+    it('합산할 달에 이미 발행된 계산서가 있으면 409 — 팝빌을 부르지 않는다', async () => {
+      const f = fakeDb({
+        tax_invoices: [{ id: 't9', invoice_month: '2026-09-01', tax_type: '면세', status: 'issued', nts_confirm_num: 'x' }],
+        restaurants: [restaurantRow()], contacts: [contactRow],
+        daily_specs: specs3, daily_spec_lines: [ex('s9', 1000), ex('s11', 1000)], products: [EXEMPT],
+      })
+      const res = await post(f.db, { restaurantId: 'r1', month: '2026-11', includeMonths: ['2026-09'] })
+      expect(res.status).toBe(409)
+      expect(m.registerAndIssue).not.toHaveBeenCalled()
+    })
+
+    it('합산할 달이 이 달 이후이거나 형식이 틀리면 400', async () => {
+      const f = fakeDb({})
+      expect((await post(f.db, { restaurantId: 'r1', month: '2026-11', includeMonths: ['2026-11'] })).status).toBe(400)
+      expect((await post(f.db, { restaurantId: 'r1', month: '2026-11', includeMonths: ['2026/09'] })).status).toBe(400)
+      expect((await post(f.db, { restaurantId: 'r1', month: '2026-11', includeMonths: '2026-09' })).status).toBe(400)
+      expect(m.registerAndIssue).not.toHaveBeenCalled()
+    })
+  })
 })

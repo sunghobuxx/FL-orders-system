@@ -47,6 +47,20 @@ export interface BuildTaxinvoiceInput {
   taxTotal: number
   /** 과세/면세 구분. 과세 품목인데 세액이 0 인 경우를 면세로 잘못 보내지 않도록 호출자가 명시한다 */
   taxType?: '과세' | '면세'
+  /**
+   * 품목 줄(팝빌 detailList). 여러 달을 한 장에 합산 발행할 때 달별 금액을 줄로 남긴다
+   * (2026-12-10 찬란한 아구 강남·공덕 — 9·10·11월을 11월 계산서 한 장에). 없으면 합계만 보낸다.
+   */
+  details?: TaxinvoiceDetail[]
+}
+
+export interface TaxinvoiceDetail {
+  /** yyyyMMdd */
+  purchaseDT: string
+  itemName: string
+  supplyCost: number
+  tax: number
+  remark?: string
 }
 
 function assertAmount(n: number, label: string) {
@@ -84,5 +98,19 @@ export function buildTaxinvoicePayload(input: BuildTaxinvoiceInput): Record<stri
     invoiceeCorpName: input.invoicee.corpName,
     invoiceeCEOName: input.invoicee.ceoName ?? '',
     ...(input.invoicee.email ? { invoiceeEmail1: input.invoicee.email } : {}),
+    ...(input.details?.length ? {
+      detailList: input.details.map((d, i) => {
+        assertAmount(d.supplyCost, 'detail.supplyCost')
+        assertAmount(d.tax, 'detail.tax')
+        return {
+          serialNum: i + 1,
+          purchaseDT: d.purchaseDT,
+          itemName: d.itemName,
+          supplyCost: String(Math.round(d.supplyCost)),
+          tax: String(Math.round(d.tax)),
+          ...(d.remark ? { remark: d.remark } : {}),
+        }
+      }),
+    } : {}),
   }
 }

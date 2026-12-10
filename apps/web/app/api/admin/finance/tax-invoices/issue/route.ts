@@ -36,7 +36,9 @@ const INVOICER = {
 
 export async function POST(req: Request) {
   try {
-    const { restaurantId, month, writeDate } = await req.json() as { restaurantId?: string; month?: string; writeDate?: string }
+    const { restaurantId, month, writeDate, includeMonths } = await req.json() as {
+      restaurantId?: string; month?: string; writeDate?: string; includeMonths?: unknown
+    }
     if (!restaurantId || !month) {
       return NextResponse.json({ error: '필수 값이 없습니다.' }, { status: 400 })
     }
@@ -45,6 +47,17 @@ export async function POST(req: Request) {
       range = monthRange(month)
     } catch {
       return NextResponse.json({ error: 'month 형식이 올바르지 않습니다(YYYY-MM).' }, { status: 400 })
+    }
+    // 이전 달 합산 발행(선택). 그 달들 금액을 이 달 계산서에 품목 줄로 더해 한 장으로 낸다.
+    // 사장님 지시로 특정 업체에만 쓴다(2026-12-10 찬란한 아구 강남·공덕: 9·10월 미발행분을 11월에 합산).
+    let extraRanges: Array<{ month: string; start: string; end: string }> = []
+    if (includeMonths !== undefined) {
+      if (!Array.isArray(includeMonths) || includeMonths.length > 11
+        || includeMonths.some(x => typeof x !== 'string' || !/^\d{4}-\d{2}$/.test(x) || x >= month)
+        || new Set(includeMonths).size !== includeMonths.length) {
+        return NextResponse.json({ error: '합산할 달은 이 달보다 이전의 YYYY-MM 목록이어야 합니다.' }, { status: 400 })
+      }
+      extraRanges = [...(includeMonths as string[])].sort().map(mm => ({ month: mm, ...monthRange(mm) }))
     }
     // 작성일자는 기본 말일(월합계 실무). 늦게 발행하는 건은 관리자가 날짜를 직접 줄 수 있다.
     const todayKst = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)
@@ -98,20 +111,38 @@ export async function POST(req: Request) {
     if ((existingRows ?? []).some((r: { status: string }) => r.status === 'unknown')) {
       return NextResponse.json({ error: '이전 시도의 처리 결과를 알 수 없습니다. 조회로 먼저 확인해 주세요.' }, { status: 409 })
     }
+    // 합산할 달에 이미 발행(또는 결과불명)된 계산서가 있으면 이중 발행이라 막는다.
+    if (extraRanges.length) {
+      const { data: extraRows } = await db
+        .from('tax_invoices')
+        .select('invoice_month, status')
+        .eq('restaurant_id', restaurantId)
+        .in('invoice_month', extraRanges.map(r => r.start))
+      const blocked = (extraRows ?? []).filter((r: { status: string }) => r.status === 'issued' || r.status === 'unknown')
+      if (blocked.length) {
+        return NextResponse.json({
+          error: `합산할 달 중 이미 발행된 계산서가 있습니다: ${blocked.map((r: { invoice_month: string }) => String(r.invoice_month).slice(0, 7)).join(', ')}`,
+        }, { status: 409 })
+      }
+    }
 
+    const fromDate = extraRanges.length ? extraRanges[0].start : range.start
     const { data: specs } = await db
       .from('daily_specs')
-      .select('id')
+      .select('id, business_date')
       .eq('restaurant_id', restaurantId)
-      .gte('business_date', range.start)
+      .gte('business_date', fromDate)
       .lte('business_date', range.end)
     if (!specs || specs.length === 0) {
       return NextResponse.json({ error: '이 달에는 거래 내역이 없습니다.' }, { status: 404 })
     }
     const specIds = specs.map((sp: { id: string }) => sp.id)
+    // 명세서 → 달(YYYY-MM). 합산이 아니면 전부 이 달이다.
+    const monthOfSpec = new Map<string, string>(specs.map((sp: { id: string; business_date?: string }) =>
+      [sp.id, extraRanges.length && sp.business_date ? sp.business_date.slice(0, 7) : month] as [string, string]))
     const { data: lines } = await db
       .from('daily_spec_lines')
-      .select('product_id, amount, vat_amount')
+      .select('daily_spec_id, product_id, amount, vat_amount')
       .in('daily_spec_id', specIds)
     const productIds = [...new Set((lines ?? []).map((l: { product_id: string }) => l.product_id))]
     const { data: productRows } = productIds.length
@@ -119,14 +150,21 @@ export async function POST(req: Request) {
       : { data: [] as Array<{ id: string; taxable_flag: boolean | null }> }
     const taxableOf = new Map((productRows ?? []).map((p: { id: string; taxable_flag: boolean | null }) => [p.id, Boolean(p.taxable_flag)]))
 
-    const groups = splitTaxByTaxability((lines ?? []).map((l: { product_id: string; amount: number; vat_amount: number | null }) => ({
+    type LineRow = { daily_spec_id: string; product_id: string; amount: number; vat_amount: number | null }
+    const toTaxLine = (l: LineRow) => ({
       amount: Number(l.amount),
       vat: Number(l.vat_amount ?? 0),
       taxable: taxableOf.get(l.product_id) ?? false,
-    })))
+    })
+    const groups = splitTaxByTaxability(((lines ?? []) as LineRow[]).map(toTaxLine))
     if (groups.length === 0) {
       return NextResponse.json({ error: '이 달에는 거래 내역이 없습니다.' }, { status: 404 })
     }
+    // 합산 발행이면 달별·과세구분별 금액을 따로 낸다(품목 줄 + 이전 달 기록용).
+    const allMonths = [...extraRanges.map(r => r.month), month]
+    const perMonth = new Map(allMonths.map(mm => [mm, splitTaxByTaxability(
+      ((lines ?? []) as LineRow[]).filter(l => monthOfSpec.get(l.daily_spec_id) === mm).map(toTaxLine))]))
+    const monthLabel = (mm: string) => `${mm.slice(0, 4)}년 ${Number(mm.slice(5, 7))}월분 식자재`
 
     const config = loadPopbillConfig(process.env as Record<string, string | undefined>)
     type RestRow = { organizations: { name: string } | null; tax_invoice_email: string | null }
@@ -151,6 +189,12 @@ export async function POST(req: Request) {
         supplyCostTotal: group.supplyCostTotal,
         taxTotal: group.taxTotal,
         taxType: group.taxType,
+        ...(extraRanges.length ? {
+          details: allMonths.flatMap(mm => {
+            const g = perMonth.get(mm)?.find(x => x.taxType === group.taxType)
+            return g ? [{ purchaseDT: invoiceWriteDate, itemName: monthLabel(mm), supplyCost: g.supplyCostTotal, tax: g.taxTotal }] : []
+          }),
+        } : {}),
       })
 
       const client = new PopbillClient(config)
@@ -173,6 +217,20 @@ export async function POST(req: Request) {
           total_amount: group.supplyCostTotal + group.taxTotal,
           nts_confirm_num: ntsConfirmNum, issued_at: new Date().toISOString(), error_message: null, created_by: user.id,
         }, { onConflict: 'restaurant_id,invoice_month,tax_type' })
+        // 합산된 이전 달도 「발행됨」으로 남긴다 — 그래야 화면에서 미발행으로 다시 뜨지 않는다.
+        // 팝빌 문서는 이 달 한 장뿐이라 승인번호를 같이 적고, 사유를 error_message 칸에 남긴다.
+        for (const er of extraRanges) {
+          const g = perMonth.get(er.month)?.find(x => x.taxType === group.taxType)
+          if (!g) continue
+          await db.from('tax_invoices').upsert({
+            restaurant_id: restaurantId, invoice_month: er.start, tax_type: group.taxType,
+            mgt_key: await generateMgtKey(restaurantId, `${er.start}:${group.taxType}:merged:${range.start}`),
+            status: 'issued', supply_cost_total: g.supplyCostTotal, tax_total: g.taxTotal,
+            total_amount: g.supplyCostTotal + g.taxTotal,
+            nts_confirm_num: ntsConfirmNum, issued_at: new Date().toISOString(),
+            error_message: `${month} 계산서(${mgtKey})에 합산 발행`, created_by: user.id,
+          }, { onConflict: 'restaurant_id,invoice_month,tax_type' })
+        }
         results.push({ taxType: group.taxType, status: 'issued', ntsConfirmNum })
       } catch (e) {
         const outcome = e instanceof PopbillError ? e.outcome : 'unknown'
