@@ -300,4 +300,76 @@ describe('POST /api/admin/finance/tax-invoices/issue', () => {
       expect(m.registerAndIssue).not.toHaveBeenCalled()
     })
   })
+
+  describe('기간 지정 발행(fromDate~toDate) — 2026-12-18 베테랑 매달 20일 전후 발행', () => {
+    const specsR = [
+      { id: 'n2', business_date: '2026-11-02' },
+      { id: 'n28', business_date: '2026-11-28' },
+      { id: 'd18', business_date: '2026-12-18' },
+    ]
+    const ex = (spec: string, amount: number) => ({ daily_spec_id: spec, product_id: 'pe', amount, vat_amount: 0 })
+    const now = () => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-18T03:00:00Z')) }
+
+    it('★ 11/1~12/18 을 12월 키로 한 장 발행하고, 기간을 남기며, 통째로 덮은 11월은 합산으로 기록한다', async () => {
+      now()
+      try {
+        const f = fakeDb({
+          tax_invoices: [], restaurants: [restaurantRow()], contacts: [contactRow],
+          daily_specs: specsR, daily_spec_lines: [ex('n2', 150000), ex('n28', 969500), ex('d18', 705500)], products: [EXEMPT],
+        })
+        const res = await post(f.db, { restaurantId: 'r1', month: '2026-12', fromDate: '2026-11-01', toDate: '2026-12-18', writeDate: '2026-12-18' })
+        expect(res.status).toBe(200)
+        const payload = m.registerAndIssue.mock.calls[0][1]
+        expect(payload).toMatchObject({ writeDate: '20261218', taxType: '면세', supplyCostTotal: '1825000', totalAmount: '1825000' })
+        expect(payload.detailList).toEqual([
+          { serialNum: 1, purchaseDT: '20261218', itemName: '11/1~12/18 식자재', supplyCost: '1825000', tax: '0' },
+        ])
+        const ups = f.writes.filter(w => w.table === 'tax_invoices' && w.op === 'upsert').map(w => w.payload as Record<string, unknown>)
+        expect(ups.map(u => [u.invoice_month, u.total_amount, u.period_start, u.period_end, u.nts_confirm_num])).toEqual([
+          ['2026-12-01', 1825000, '2026-11-01', '2026-12-18', 'nts-1'],
+          ['2026-11-01', 1119500, '2026-11-01', '2026-11-30', 'nts-1'],
+        ])
+      } finally { vi.useRealTimers() }
+    })
+
+    it('작성일자를 안 주면 toDate 로 쓴다', async () => {
+      now()
+      try {
+        const f = fakeDb({
+          tax_invoices: [], restaurants: [restaurantRow()], contacts: [contactRow],
+          daily_specs: specsR, daily_spec_lines: [ex('d18', 1000)], products: [EXEMPT],
+        })
+        await post(f.db, { restaurantId: 'r1', month: '2026-12', fromDate: '2026-12-01', toDate: '2026-12-18' })
+        expect(m.registerAndIssue.mock.calls[0][1]).toMatchObject({ writeDate: '20261218' })
+      } finally { vi.useRealTimers() }
+    })
+
+    it('★ 이미 발행된 기간과 겹치면 409 — 다음 회차(12/19~1/20)는 지난 회차(11/1~12/18)와 안 겹쳐 통과', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2027-01-20T03:00:00Z'))
+      try {
+        const prior = [
+          { invoice_month: '2026-12-01', tax_type: '면세', status: 'issued', period_start: '2026-11-01', period_end: '2026-12-18' },
+          { invoice_month: '2026-11-01', tax_type: '면세', status: 'issued', period_start: '2026-11-01', period_end: '2026-11-30' },
+        ]
+        const ok = fakeDb({ tax_invoices: prior, restaurants: [restaurantRow()], contacts: [contactRow],
+          daily_specs: [{ id: 'j', business_date: '2027-01-05' }], daily_spec_lines: [ex('j', 1000)], products: [EXEMPT] })
+        expect((await post(ok.db, { restaurantId: 'r1', month: '2027-01', fromDate: '2026-12-19', toDate: '2027-01-20' })).status).toBe(200)
+        m.registerAndIssue.mockClear()
+        const bad = fakeDb({ tax_invoices: prior, restaurants: [restaurantRow()], contacts: [contactRow],
+          daily_specs: [{ id: 'j', business_date: '2027-01-05' }], daily_spec_lines: [ex('j', 1000)], products: [EXEMPT] })
+        expect((await post(bad.db, { restaurantId: 'r1', month: '2027-01', fromDate: '2026-12-18', toDate: '2027-01-20' })).status).toBe(409)
+        expect(m.registerAndIssue).not.toHaveBeenCalled()
+      } finally { vi.useRealTimers() }
+    })
+
+    it('기간이 틀리면 400(순서·형식·toDate 가 month 밖·includeMonths 와 함께)', async () => {
+      const f = fakeDb({})
+      expect((await post(f.db, { restaurantId: 'r1', month: '2026-12', fromDate: '2026-12-18', toDate: '2026-12-01' })).status).toBe(400)
+      expect((await post(f.db, { restaurantId: 'r1', month: '2026-12', fromDate: '2026-11-01' })).status).toBe(400)
+      expect((await post(f.db, { restaurantId: 'r1', month: '2026-12', fromDate: '2026-11-01', toDate: '2027-01-02' })).status).toBe(400)
+      expect((await post(f.db, { restaurantId: 'r1', month: '2026-12', fromDate: '2026/11/01', toDate: '2026-12-18' })).status).toBe(400)
+      expect((await post(f.db, { restaurantId: 'r1', month: '2026-12', fromDate: '2026-11-01', toDate: '2026-12-18', includeMonths: ['2026-11'] })).status).toBe(400)
+      expect(m.registerAndIssue).not.toHaveBeenCalled()
+    })
+  })
 })
