@@ -6,6 +6,7 @@ import { fetchAll } from '@/lib/supabase/fetch-all'
 import { buildPurchaseCostResolver } from '@/lib/pricing/purchase-cost'
 import AdminSettlementShell from '@/app/admin/settlement/AdminSettlementShell'
 import { getKstToday } from '@/lib/date-kst'
+import { TEST_RESTAURANT_IDS } from '@/lib/test-restaurants'
 
 interface Props {
   searchParams: Promise<{ from?: string; to?: string; view?: string }>
@@ -29,6 +30,8 @@ export default async function AdminPurchasePage({ searchParams }: Props) {
     .gte('business_date', from)
     .lte('business_date', to)
     .in('status', ['submitted', 'validated', 'ordered', 'dispatched', 'completed'])
+    // 테스트·데모 식당 발주는 매입 집계에서 뺀다(2026-12-18 테스트 식당 데모 데이터)
+    .not('restaurant_id', 'in', `(${TEST_RESTAURANT_IDS.join(',')})`)
 
   const batchIds = (batches ?? []).map(b => b.id)
   const batchDate = new Map((batches ?? []).map(b => [b.id as string, b.business_date as string]))

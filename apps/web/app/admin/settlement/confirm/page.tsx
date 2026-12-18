@@ -5,6 +5,7 @@ import { fetchAll } from '@/lib/supabase/fetch-all'
 import { getCarryover } from '@/lib/settlement/carryover'
 import AdminSettlementShell from '../AdminSettlementShell'
 import ConfirmPanel from './ConfirmPanel'
+import { TEST_RESTAURANT_IDS } from '@/lib/test-restaurants'
 
 /**
  * 정산 확정 화면.
@@ -97,7 +98,8 @@ export default async function SettlementConfirmPage({ searchParams }: Props) {
     ? await fetchAll<{ settlement_period_id: string; confirmed_at: string | null }>(() => db
         .from('sales_statements')
         .select('settlement_period_id, confirmed_at')
-        .in('settlement_period_id', periodIds))
+        .in('settlement_period_id', periodIds)
+        .not('restaurant_id', 'in', `(${TEST_RESTAURANT_IDS.join(',')})`))
     : []
 
   const periods: PeriodOption[] = closedPeriods
@@ -120,7 +122,9 @@ export default async function SettlementConfirmPage({ searchParams }: Props) {
     ? await fetchAll<any>(() => db
         .from('sales_statements')
         .select('id, total_amount, confirmed_at, notified_at, payment_requested_at, restaurant_id, settlement_periods!inner(start_date, end_date, period_type), restaurants(settlement_cycle, organization_id, organizations(name))')
-        .eq('settlement_period_id', selected.id))
+        .eq('settlement_period_id', selected.id)
+        // 테스트·데모 식당 정산서는 확정·발송 대상이 아니다(2026-12-18)
+        .not('restaurant_id', 'in', `(${TEST_RESTAURANT_IDS.join(',')})`))
     : []
 
   const restaurantIds = [...new Set(statements.map(s => s.restaurant_id))]

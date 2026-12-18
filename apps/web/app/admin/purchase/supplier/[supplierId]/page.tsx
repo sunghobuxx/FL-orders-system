@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAll } from '@/lib/supabase/fetch-all'
 import { getKstToday } from '@/lib/date-kst'
+import { TEST_RESTAURANT_IDS } from '@/lib/test-restaurants'
 
 interface Props {
   params: Promise<{ supplierId: string }>
@@ -51,6 +52,8 @@ export default async function AdminPurchaseSupplierPage({ params, searchParams }
     .gte('business_date', from)
     .lte('business_date', to)
     .in('status', ['submitted', 'validated', 'ordered', 'dispatched', 'completed'])
+    // 테스트·데모 식당 발주는 매입 집계에서 뺀다(2026-12-18 테스트 식당 데모 데이터)
+    .not('restaurant_id', 'in', `(${TEST_RESTAURANT_IDS.join(',')})`)
 
   type BatchRow = { id: string; business_date: string }
   const batchRows = (batches ?? []) as unknown as BatchRow[]

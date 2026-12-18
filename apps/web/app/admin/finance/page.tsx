@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAll } from '@/lib/supabase/fetch-all'
 import AdminSettlementShell from '@/app/admin/settlement/AdminSettlementShell'
 import FinanceTabs from './FinanceTabs'
+import { TEST_RESTAURANT_IDS } from '@/lib/test-restaurants'
 
 export default async function AdminFinancePage() {
   const db = createAdminClient()
@@ -15,6 +16,8 @@ export default async function AdminFinancePage() {
     .from('receivables')
     .select('id, balance, restaurant_id, restaurants(organizations(name))')
     .in('status', ['unpaid', 'partial', 'overdue'])
+    // 테스트·데모 식당 미수금은 받을 돈이 아니다(2026-12-18)
+    .not('restaurant_id', 'in', `(${TEST_RESTAURANT_IDS.join(',')})`)
     .order('due_date'))
 
   type RecvRow = {
