@@ -41,7 +41,7 @@ describe('syncSpecFromOrders — 잠긴 줄의 수량은 최신 발주를 따른
     expect(specUpdate.total_amount).toBe(64000)
   })
 
-  it('관리자가 발주에 없는 품목을 손으로 넣은 줄은 그대로 남는다(수량·단가 유지)', async () => {
+  it('★ 발주에 없는 품목은 단가가 잠겨 있어도 명세서에서 빠진다(마이웨이 12/17 당귀)', async () => {
     const { db, writes } = setup(
       [
         { id: 'l1', product_id: P_FIXED, qty: 3, unit: 'ea', unit_price: 16000, vat_amount: 0, price_overridden: true },
@@ -51,8 +51,11 @@ describe('syncSpecFromOrders — 잠긴 줄의 수량은 최신 발주를 따른
     )
     await syncSpecFromOrders(db as never, { restaurantId: 'r1', businessDate: '2026-09-26', orderIds: ['o1'], organizationId: 'org1' })
     const lines = savedLines(writes)
-    expect(lines.find(l => l.product_id === P_MANUAL)).toMatchObject({ qty: 2, unit_price: 5000, price_overridden: true })
+    expect(lines.find(l => l.product_id === P_MANUAL)).toBeUndefined()
+    expect(lines).toHaveLength(1)
     expect(lines.find(l => l.product_id === P_FIXED)).toMatchObject({ qty: 3, unit_price: 16000 })
+    const specUpdate = writes.find(w => w.table === 'daily_specs' && w.op === 'update')!.payload as any
+    expect(specUpdate.total_amount).toBe(48000)
   })
 
   it('단위가 다르게 발주되면 잠긴 줄을 그대로 둔다(단가가 단위별이라)', async () => {

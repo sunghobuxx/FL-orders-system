@@ -12,7 +12,8 @@
  *   - price_overridden 라인은 품목 기준으로 찾아 **단가**를 그대로 두고, 수량은 최신 발주를 따른다
  *     (관리자가 손으로 고친 수량은 order_items.qty 에도 같이 반영되므로 지켜진다 — kept-line.ts).
  *     order_item_id 는 재발주 때 NULL 로 끊기므로 기준이 될 수 없다.
- *   - 발주에 없어도 관리자가 손으로 넣은 품목은 명세서에 남긴다.
+ *   - 품목은 발주를 따른다. 발주에 없는 품목은 단가가 잠겨 있어도 명세서에서 뺀다(사장님 기준,
+ *     2026-12-19: 발주에서 지운 당귀가 잠긴 단가 때문에 마이웨이 12/17 명세서에 남았다).
  *   - 명세서 자체를 지우지 않는다. 지우면 정산서가 참조하는 근거가 사라진다.
  *   - 명세서를 고쳤으면 그 기간 정산서도 같이 갱신한다.
  */
@@ -348,20 +349,6 @@ export async function syncSpecFromOrders(
         price_overridden: orgOverrides.has(item.product_id),
       }
     })
-
-  const orderedProductIds = new Set(productIds)
-  for (const [pid, kept] of keepByProduct) {
-    if (orderedProductIds.has(pid)) continue
-    specLines.push({
-      order_item_id: null as unknown as string,
-      product_id: pid,
-      qty: kept.qty,
-      unit: kept.unit,
-      unit_price: kept.unit_price,
-      vat_amount: kept.vat_amount ?? 0,
-      price_overridden: true,
-    })
-  }
 
   const totalAmount = specLines.reduce(
     (s, l) => s + Number(l.qty) * Number(l.unit_price) + Number(l.vat_amount), 0)
