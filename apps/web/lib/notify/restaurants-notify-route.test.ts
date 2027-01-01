@@ -110,4 +110,39 @@ describe('POST /api/admin/restaurants/notify', () => {
       expect.objectContaining({ org: '실패식당', success: false, error: 'failed' }),
     ]))
   })
+
+  it('★ 발송 결과를 업체별로 sms_send_logs 에 한 번에 남긴다(신정 휴무 공지 문의, 2027-01-01)', async () => {
+    m.session.mockResolvedValue({ user: { id: 'admin-1' } })
+    const f = fakeDb({
+      organizations: [{ id: 'org-1', name: '성공식당' }, { id: 'org-2', name: '실패식당' }],
+      contacts: [
+        { organization_id: 'org-1', phone: '010-1111-1111', is_primary: true },
+        { organization_id: 'org-2', phone: '010-2222-2222', is_primary: true },
+      ],
+    })
+    m.createDb.mockReturnValue(f.db)
+    m.sendSms.mockResolvedValueOnce({ success: true, externalId: 'G1' }).mockResolvedValueOnce({ success: false, error: 'failed' })
+
+    await post({ organizationIds: ['org-1', 'org-2'], message: '안내' })
+    const inserts = f.writes.filter(w => w.table === 'sms_send_logs' && w.op === 'insert')
+    expect(inserts).toHaveLength(1)
+    expect(inserts[0].payload).toEqual([
+      expect.objectContaining({ source: 'restaurant_notify', organization_id: 'org-1', organization_name: '성공식당', phone: '01011111111', message: '안내', success: true, external_id: 'G1', error_message: null, sent_by: 'admin-1' }),
+      expect.objectContaining({ organization_id: 'org-2', success: false, error_message: 'failed', external_id: null }),
+    ])
+  })
+
+  it('발송 기록 저장이 실패해도 발송 결과는 그대로 200 으로 돌려준다', async () => {
+    m.session.mockResolvedValue({ user: { id: 'admin-1' } })
+    const f = fakeDb({
+      organizations: [{ id: 'org-1', name: '식당' }],
+      contacts: [{ organization_id: 'org-1', phone: '010-1111-1111', is_primary: true }],
+    }, { errors: { 'sms_send_logs:insert': { message: 'boom' } } })
+    m.createDb.mockReturnValue(f.db)
+    m.sendSms.mockResolvedValue({ success: true })
+
+    const res = await post({ organizationIds: ['org-1'], message: '안내' })
+    expect(res.status).toBe(200)
+    expect((await res.json()).successCount).toBe(1)
+  })
 })
