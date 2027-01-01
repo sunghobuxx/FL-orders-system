@@ -3,6 +3,7 @@ export const runtime = 'edge'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { sendSms } from '@/lib/messaging/kakao'
+import { recordSmsSends, type SmsSendLogRow } from '@/lib/messaging/sms-log'
 import { getAdminSession } from '@/lib/admin-member-user'
 import { hasNoticeAdminAccess } from '@/lib/admin-notices'
 
@@ -73,6 +74,7 @@ export async function POST(
 
   // 순차 발송 (Solapi rate limit 고려)
   const results: { org: string; phone: string; success: boolean; error?: string }[] = []
+  const logs: SmsSendLogRow[] = []
 
   for (const contact of targets) {
     const org = orgs?.find(o => o.id === contact.organization_id)
@@ -83,7 +85,13 @@ export async function POST(
       success: result.success,
       error: result.error,
     })
+    logs.push({
+      source: 'notice', notice_id: notice.id, organization_id: contact.organization_id, organization_name: org?.name ?? null,
+      phone: contact.phone, message: text, success: result.success, error_message: result.error ?? null,
+      external_id: result.externalId ?? null, sent_by: user.id,
+    })
   }
+  await recordSmsSends(adminDb, logs)
 
   const successCount = results.filter(r => r.success).length
   const failCount = results.length - successCount

@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getAdminSession } from '@/lib/admin-member-user'
 import { sendSms } from '@/lib/messaging/kakao'
+import { recordSmsSends, type SmsSendLogRow } from '@/lib/messaging/sms-log'
 
 const CRON_SECRET = process.env.PUSH_CRON_SECRET
 
@@ -16,9 +17,11 @@ export async function POST(req: NextRequest) {
   try {
     const auth = req.headers.get('Authorization')
     const isCron = Boolean(CRON_SECRET) && auth === `Bearer ${CRON_SECRET}`
+    let sentBy: string | null = null
     if (!isCron) {
       const session = await getAdminSession()
       if (!session) return NextResponse.json({ error: '권한이 없습니다' }, { status: 403 })
+      sentBy = session.user?.id ?? null
     }
 
     const { organizationIds, message } = await req.json() as { organizationIds?: string[]; message?: string }
@@ -43,11 +46,17 @@ export async function POST(req: NextRequest) {
     }
 
     const results: { org: string; phone: string; success: boolean; error?: string }[] = []
+    const logs: SmsSendLogRow[] = []
     for (const [orgId, phone] of targetByOrg) {
       const org = (orgs ?? []).find((o: { id: string; name: string }) => o.id === orgId)
       const result = await sendSms(phone, message)
       results.push({ org: org?.name ?? orgId, phone, success: result.success, error: result.error })
+      logs.push({
+        source: 'restaurant_notify', organization_id: orgId, organization_name: org?.name ?? null, phone, message,
+        success: result.success, error_message: result.error ?? null, external_id: result.externalId ?? null, sent_by: sentBy,
+      })
     }
+    await recordSmsSends(db, logs)
 
     const successCount = results.filter(r => r.success).length
     const failCount = results.length - successCount
